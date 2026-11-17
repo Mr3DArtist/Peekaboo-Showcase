@@ -7658,10 +7658,12 @@ html.dark .hero-copy-card:hover {
       hint.classList.add('is-status');
       hint.textContent = 'Copy was blocked — select “' + text + '” and press Ctrl+C.';
     }
-    function done(ok) {
+    function done(ok, keepCopied) {
       if (feedbackEl) {
         feedbackEl.textContent = ok ? 'Copied' : 'Press Ctrl+C';
-        setTimeout(function () { feedbackEl.textContent = 'Copy'; }, 2500);
+        if (!ok || !keepCopied) {
+          setTimeout(function () { feedbackEl.textContent = 'Copy'; }, 2500);
+        }
       }
       /* ⛔ `ok` IS STILL THE ONLY THING THAT MAY SAY "COPIED", and it comes from the copy
          result and from nowhere else. On success the hint goes back to its own resting
@@ -7786,7 +7788,7 @@ html.dark .hero-copy-card:hover {
      any more, because "armed" now means the opposite of what it did:
        `busy`      a copy is in flight on the async path; a second click is ignored so
                    two clipboard writes cannot race;
-       `timer`     the move is scheduled; a second click inside the 2000 ms window is
+       `timer`     the move is scheduled; a second click inside the 100 ms window is
                    ignored, so there is exactly ONE navigation per copy. Without this a
                    fast double-click would arm two timers and navigate twice;
        `navArmed`  the move was attempted and evidently refused. The next click returns
@@ -7796,7 +7798,7 @@ html.dark .hero-copy-card:hover {
      ⛔ SO THE RETRY IS A REAL LINK ACTIVATION, NOT ANOTHER GUESS. That is what keeps
      the fallback on the SAME control instead of growing a second button, and it is why
      `navArmed` short-circuits BEFORE `preventDefault()` rather than after. */
-  var DELAY_MS = 2000;                           // owner: "after 2000 milliseconds"
+  var DELAY_MS = 100;
   var couponBtns = document.querySelectorAll('.coupon-btn');
   for (var cbi = 0; cbi < couponBtns.length; cbi++) {
     (function (btn) {
@@ -7806,6 +7808,14 @@ html.dark .hero-copy-card:hover {
       /* the anchor needs a real `href`; `data-href` stays the declared source */
       var dest = btn.getAttribute('data-href');
       if (dest) { btn.setAttribute('href', dest); btn.setAttribute('target', '_top'); btn.setAttribute('rel', 'noopener'); }
+      var feedbackEl = btn.querySelector('.coupon-copy');
+      var copiedKey = 'coupon-copied:' + JSON.stringify([location.pathname, btn.id, code, dest]);
+      try {
+        if (sessionStorage.getItem(copiedKey) === '1') {
+          btn.classList.add('copied');
+          if (feedbackEl) feedbackEl.textContent = 'Copied';
+        }
+      } catch (e) { /* Storage may be disabled in embedded previews. */ }
       var busy = false, timer = null, navArmed = false;
       btn.addEventListener('click', function (e) {
         btn.classList.add('copied');             // reveal the code first, on every path
@@ -7818,7 +7828,7 @@ html.dark .hero-copy-card:hover {
         e.preventDefault();
         if (busy || timer) return;               // duplicate click: ignored, see above
         busy = true;
-        var job = copyCoupon(code, btn, btn.querySelector('.coupon-copy'), true);
+        var job = copyCoupon(code, btn, feedbackEl, true);
         if (job.syncCopy()) { settle(true); return; }
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(code).then(function () { settle(true); },
@@ -7828,8 +7838,12 @@ html.dark .hero-copy-card:hover {
         }
         function settle(ok) {
           busy = false;
+          try {
+            if (ok) sessionStorage.setItem(copiedKey, '1');
+            else sessionStorage.removeItem(copiedKey);
+          } catch (e) { /* Copy feedback still works without storage. */ }
           if (!ok) { job.done(false); job.manual(); return; }
-          job.done(true);                        // reveals + labels the control "Copied"
+          job.done(true, true);                  // keep the Copied label visible
           timer = setTimeout(function () {
             timer = null;
             job.tryTop();                        // may throw, may be silently refused
